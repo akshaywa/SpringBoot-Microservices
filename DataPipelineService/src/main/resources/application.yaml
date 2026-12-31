@@ -1,0 +1,41 @@
+server:
+  port: ${SERVER_PORT:8085}
+
+spring:
+  application:
+    name: DATA-PIPELINE-SERVICE
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/analyticsdb}
+    username: ${DB_USERNAME:analytics}
+    password: ${DB_PASSWORD:analytics}
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+    properties:
+      hibernate:
+        format_sql: true
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      group-id: ${KAFKA_CONSUMER_GROUP:data-pipeline-service}
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    listener:
+      ack-mode: record
+
+app:
+  kafka:
+    topics:
+      order-events: ${ORDER_EVENTS_TOPIC:order-events}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never
