@@ -11,8 +11,3 @@ services:
       SPRING_PROFILES_ACTIVE: mock
       SERVER_PORT: 8085
     restart: unless-stopped
-    healthcheck:
-      test: ["CMD-SHELL", "java -cp /app/app.jar org.springframework.boot.loader.launch.PropertiesLauncher --version >/dev/null 2>&1 || exit 0"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
