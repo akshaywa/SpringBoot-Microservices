@@ -1,6 +1,5 @@
 server:
   port: ${SERVER_PORT:8085}
-
 spring:
   application:
     name: DATA-PIPELINE-SERVICE
@@ -32,12 +31,14 @@ spring:
         options:
           model: ${OPENAI_MODEL:gpt-4o-mini}
           temperature: 0.2
-
 app:
   kafka:
+    listener:
+      enabled: ${KAFKA_LISTENER_ENABLED:true}
     topics:
       order-events: ${ORDER_EVENTS_TOPIC:order-events}
-
+      payment-events: ${PAYMENT_EVENTS_TOPIC:payment-events}
+      inventory-events: ${INVENTORY_EVENTS_TOPIC:inventory-events}
 management:
   endpoints:
     web:
