@@ -1,89 +1,160 @@
 # DataPipelineService
 
-A Spring Boot 3.4.4 / Java 17 service that consumes Kafka order events, stores accepted events in PostgreSQL, and exposes a bounded Spring AI multi-agent workflow.
+Spring Boot 3.4.4 / Java 17 event pipeline and multi-agent business analytics service.
 
-## Event pipeline
+## Architecture
 
-`OrderService -> Kafka (order-events) -> OrderEventListener -> OrderEventProcessor -> PostgreSQL`
+```text
+OrderService  -- order-events ----+
+PaymentService -- payment-events -+--> Kafka --> DataPipelineService
+InventoryService -- inventory-events+                    |
+                                                        v
+                                             Validate / deduplicate
+                                                        |
+                                                        v
+                                             PostgreSQL pipeline_events
+                                                        |
+                                                        v
+                                              AnalyticsService
+                                                        |
+                                                        v
+                                                AgentController
+                                                        |
+                                                  AgentOrchestrator
+                                                        |
+                          +-----------------------------+----------------------+
+                          |              |              |              |
+                     Order Agent   Payment Agent  Inventory Agent  Sales Agent
+                          +-------------- findings ------------------+
+                                                        |
+                                               Recommendation Agent
+```
 
-The consumer uses an event ID to skip already-processed messages. Failed messages are retried twice after the initial attempt and then published to the `<topic>.DLT` dead-letter topic.
+## Event contract
 
-## Agentic AI architecture
+All three event streams use the same envelope. The payload fields can vary by domain.
 
-`AgentController -> AgentOrchestrator -> Specialist Agent -> Spring AI ChatClient -> OpenAI model`
+```json
+{
+  "eventId": "evt-order-1001",
+  "eventType": "ORDER_CREATED",
+  "orderId": "order-1001",
+  "eventTime": "2026-12-31T10:15:30Z",
+  "payload": {
+    "status": "CREATED",
+    "totalAmount": 1299.00
+  }
+}
+```
 
-The orchestrator routes a task to a specialist agent:
-- `ORDER_ANALYSIS`: order volume, cancellations, fulfilment patterns.
-- `PAYMENT_ANALYSIS`: payment failures, refunds and reconciliation signals.
-- `INVENTORY_ANALYSIS`: stock levels and replenishment signals.
-- `SALES_ANALYTICS`: revenue and product trends.
-- `RECOMMENDATION`: prioritized recommendations based on supplied findings.
-- `BUSINESS_OVERVIEW`: runs the four analysis agents and passes their findings to the recommendation agent.
+Payment example:
 
-This is a bounded multi-agent workflow: the orchestrator selects the agents and controls the sequence. Agents do not have unrestricted tools or permission to execute business transactions. Payment, refund, order cancellation and inventory changes must remain in deterministic, authenticated business APIs with normal authorization and approval checks.
+```json
+{
+  "eventId": "evt-payment-1001",
+  "eventType": "PAYMENT_SUCCESS",
+  "paymentId": "payment-1001",
+  "eventTime": "2026-12-31T10:15:30Z",
+  "payload": { "status": "SUCCESS", "amount": 1299.00 }
+}
+```
 
-## Agent API
+Inventory example:
 
-`POST /api/v1/agents/execute`
+```json
+{
+  "eventId": "evt-stock-1001",
+  "eventType": "STOCK_UPDATED",
+  "sku": "SKU-RED",
+  "eventTime": "2026-12-31T10:15:30Z",
+  "payload": { "sku": "SKU-RED", "availableQuantity": 12, "quantityDelta": -2 }
+}
+```
 
-Example request:
+Required envelope fields: `eventId`, `eventType`. The pipeline extracts a domain key from `orderId`, `paymentId`, `productId`, or `sku` when present. Event IDs are unique in PostgreSQL, providing idempotency for repeat deliveries.
+
+## Analytics and agent APIs
+
+- `GET /api/v1/analytics/summary` — aggregated counts, order/payment status distributions, payment amount total, inventory movement and latest observed stock per SKU.
+- `GET /api/v1/analytics/events` — recent persisted events.
+- `POST /api/v1/agents/execute` — runs an agent against a freshly loaded PostgreSQL analytics snapshot.
+
+Agent request:
 
 ```json
 {
   "agentType": "BUSINESS_OVERVIEW",
-  "context": "Orders: 1200 total, 8% cancelled. Payments: 94% successful. Inventory: 3 products below reorder threshold. Revenue: INR 850000 this month."
+  "question": "What are the main operational risks and what should we prioritize?"
 }
 ```
 
-Supported `agentType` values: `ORDER_ANALYSIS`, `PAYMENT_ANALYSIS`, `INVENTORY_ANALYSIS`, `SALES_ANALYTICS`, `RECOMMENDATION`, `BUSINESS_OVERVIEW`.
+No manually supplied analytics context is accepted. The controller reads the current database snapshot, passes it to specialist agents, and sends their findings to the recommendation agent.
 
-Example response:
+Supported agent types: `ORDER_ANALYSIS`, `PAYMENT_ANALYSIS`, `INVENTORY_ANALYSIS`, `SALES_ANALYTICS`, `RECOMMENDATION`, `BUSINESS_OVERVIEW`.
 
-```json
-{
-  "agent": "business-overview",
-  "output": "Prioritized findings and recommendations...",
-  "completedAt": "2026-12-31T10:15:30Z"
-}
-```
+## Local mock mode (no external dependencies)
 
-## Configuration
+Mock profile uses:
+- H2 in-memory database instead of PostgreSQL.
+- Kafka listeners disabled.
+- Deterministic mock AI model instead of OpenAI.
+- Six sample order, payment and inventory events inserted at startup.
 
-Set these environment variables in your local environment or deployment secret manager:
-
-| Variable | Default |
-| --- | --- |
-| SERVER_PORT | 8085 |
-| KAFKA_BOOTSTRAP_SERVERS | localhost:9092 |
-| KAFKA_CONSUMER_GROUP | data-pipeline-service |
-| ORDER_EVENTS_TOPIC | order-events |
-| DB_URL | jdbc:postgresql://localhost:5432/analyticsdb |
-| DB_USERNAME | analytics |
-| DB_PASSWORD | analytics |
-| OPENAI_API_KEY | required for agent requests |
-| OPENAI_MODEL | gpt-4o-mini |
-
-Do not commit API keys or production credentials. Agent requests should contain aggregated, minimized business data; do not send customer PII, payment credentials, tokens, or secrets to the model.
-
-## Run
-
-Start Kafka and PostgreSQL locally, create database `analyticsdb`, configure `OPENAI_API_KEY`, then run:
+Run:
 
 ```bash
 cd DataPipelineService
 mvn clean test
+mvn spring-boot:run -Dspring-boot.run.profiles=mock
+```
+
+Then call:
+
+```bash
+curl http://localhost:8085/api/v1/analytics/summary
+```
+
+```bash
+curl -X POST http://localhost:8085/api/v1/agents/execute \
+  -H "Content-Type: application/json" \
+  -d '{"agentType":"BUSINESS_OVERVIEW","question":"Summarize operational risks."}'
+```
+
+## Real dependency configuration
+
+Default profile expects Kafka and PostgreSQL. Configure through environment variables:
+
+| Variable | Default |
+|---|---|
+| SERVER_PORT | 8085 |
+| KAFKA_BOOTSTRAP_SERVERS | localhost:9092 |
+| KAFKA_CONSUMER_GROUP | data-pipeline-service |
+| ORDER_EVENTS_TOPIC | order-events |
+| PAYMENT_EVENTS_TOPIC | payment-events |
+| INVENTORY_EVENTS_TOPIC | inventory-events |
+| DB_URL | jdbc:postgresql://localhost:5432/analyticsdb |
+| DB_USERNAME | analytics |
+| DB_PASSWORD | analytics |
+| OPENAI_API_KEY | required for real AI profile |
+| OPENAI_MODEL | gpt-4o-mini |
+
+Example:
+
+```bash
+export OPENAI_API_KEY=replace-me
+export DB_URL=jdbc:postgresql://localhost:5432/analyticsdb
+export DB_USERNAME=analytics
+export DB_PASSWORD=replace-me
+export KAFKA_BOOTSTRAP_SERVERS=localhost:9092
 mvn spring-boot:run
 ```
 
-Health endpoint: `GET http://localhost:8085/actuator/health`
+Do not commit credentials. Only send aggregated and minimized business metrics to the AI provider; never include customer PII, payment credentials, access tokens or secrets.
 
-Pipeline summary: `GET http://localhost:8085/api/v1/pipeline/summary`
+## Reliability and production follow-ups
 
-Recent events: `GET http://localhost:8085/api/v1/pipeline/events`
-
-## Current limitations
-
-- The AI workflow accepts supplied context; it is not yet connected to aggregated PostgreSQL metrics automatically.
-- The overview workflow currently runs specialist calls sequentially.
-- Add data aggregation/read services, prompt and response evaluation, rate limiting, audit logging, timeout/retry policy, and integration tests before production use.
-- Use Flyway migrations and stronger concurrent idempotency handling for the event pipeline.
+- Kafka consumers use event IDs for duplicate suppression and the existing retry/DLT error handler.
+- The unique database constraint is the final duplicate guard; simultaneous duplicate deliveries may still need explicit unique-constraint conflict handling.
+- Current aggregation scans persisted events; introduce scheduled/materialized aggregates for high-volume workloads.
+- Add Flyway migrations, retention/partitioning, schema versioning, integration tests with Testcontainers, Kafka producer/outbox wiring in source services, metrics, rate limits, prompt/response evaluation, and audit records before production.
+- Agents are read-only advisors. Business mutations such as refunds, order cancellations and stock updates must go through authenticated, deterministic domain APIs and approval rules.
