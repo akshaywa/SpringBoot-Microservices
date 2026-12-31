@@ -1,13 +1,7 @@
 package com.dailycodebuffer.datapipeline.agent;
-
-import org.springframework.ai.chat.client.ChatClient;
+import com.dailycodebuffer.datapipeline.ai.AgentModel;
 import org.springframework.stereotype.Component;
-
-@Component
-public class InventoryAnalysisAgent extends AbstractBusinessAgent {
-    public InventoryAnalysisAgent(ChatClient.Builder builder) {
-        super(builder, "You are the Inventory Analysis Agent. Analyze stock levels, low-stock signals, "
-                + "stock movement, and possible replenishment needs. Never change inventory.");
-    }
-    @Override public String name() { return "inventory-analysis"; }
+@Component public class InventoryAnalysisAgent extends AbstractBusinessAgent{
+ public InventoryAnalysisAgent(AgentModel model){super(model,"Inventory Analysis Agent: analyze stock signals and inventory movement. Never change inventory.");}
+ public String name(){return "inventory-analysis";}
 }
