@@ -1,0 +1,13 @@
+services:
+  data-pipeline:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: data-pipeline-service:local
+    container_name: data-pipeline-service
+    ports:
+      - "8085:8085"
+    environment:
+      SPRING_PROFILES_ACTIVE: mock
+      SERVER_PORT: 8085
+    restart: unless-stopped
