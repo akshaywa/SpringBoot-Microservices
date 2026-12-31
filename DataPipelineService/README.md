@@ -158,3 +158,61 @@ Do not commit credentials. Only send aggregated and minimized business metrics t
 - Current aggregation scans persisted events; introduce scheduled/materialized aggregates for high-volume workloads.
 - Add Flyway migrations, retention/partitioning, schema versioning, integration tests with Testcontainers, Kafka producer/outbox wiring in source services, metrics, rate limits, prompt/response evaluation, and audit records before production.
 - Agents are read-only advisors. Business mutations such as refunds, order cancellations and stock updates must go through authenticated, deterministic domain APIs and approval rules.
+
+
+## Docker
+
+Build and run the mock configuration (H2 + seeded sample events + mock AI; no Kafka, PostgreSQL or OpenAI needed):
+
+```bash
+cd DataPipelineService
+docker compose up --build
+```
+
+Open `http://localhost:8085/api/v1/analytics/summary`.
+
+To stop:
+
+```bash
+docker compose down
+```
+
+The multi-stage Dockerfile builds the Spring Boot JAR with Maven and runs it on a Java 17 JRE as a non-root user. The image build does not execute tests; run `mvn clean test` separately.
+
+## Kubernetes
+
+Manifests are in `k8s/`:
+- `configmap.yaml` — non-sensitive service configuration and external Kafka/PostgreSQL endpoints.
+- `secret.example.yaml` — placeholder template only; never commit real credentials.
+- `deployment.yaml` — two replicas, resource requests/limits, health probes and container security context.
+- `service.yaml` — internal ClusterIP service on port 80, targeting 8085.
+- `hpa.yaml` — optional CPU-based autoscaling from two to five replicas.
+
+Build and push the image:
+
+```bash
+cd DataPipelineService
+docker build -t walunja1/data-pipeline-service:latest .
+docker push walunja1/data-pipeline-service:latest
+```
+
+Create the secret in the target cluster securely (example command; substitute values in your terminal, not in Git):
+
+```bash
+kubectl create secret generic data-pipeline-secrets \
+  --from-literal=DB_PASSWORD='your-db-password' \
+  --from-literal=OPENAI_API_KEY='your-openai-api-key'
+```
+
+Deploy:
+
+```bash
+kubectl apply -f k8s/configmap.yaml
+kubectl apply -f k8s/deployment.yaml
+kubectl apply -f k8s/service.yaml
+kubectl apply -f k8s/hpa.yaml
+kubectl rollout status deployment/data-pipeline-service
+kubectl get pods,svc,hpa
+```
+
+The Kubernetes deployment uses the normal (non-mock) Spring profile and expects reachable Kafka and PostgreSQL services at the ConfigMap endpoints. The referenced Kafka topics must exist or be auto-created according to your Kafka setup. The HPA requires the Kubernetes metrics-server. Configure your cluster's image pull secret if the registry is private.
